@@ -22,27 +22,27 @@ abstract class NativeApplication @Inject constructor(
 
     internal val _targets = arrayListOf<KotlinNativeTarget>()
     fun targets(vararg targets: KotlinTarget) {
+        val supportedFamilies = setOf(Family.OSX, Family.MINGW, Family.LINUX)
         val nonNativeTargets = arrayListOf<KotlinTarget>()
-        val nonMacOSTargets = arrayListOf<KotlinNativeTarget>()
+        val unsupportedNativeTargets = arrayListOf<KotlinNativeTarget>()
         for (target in targets) {
             if (target is KotlinNativeTarget) {
-                if (target.konanTarget.family == Family.OSX) {
+                if (target.konanTarget.family in supportedFamilies) {
                     _targets.add(target)
                 } else {
-                    nonMacOSTargets.add(target)
+                    unsupportedNativeTargets.add(target)
                 }
             } else {
                 nonNativeTargets.add(target)
             }
         }
 
-        check(nonNativeTargets.isEmpty() && nonMacOSTargets.isEmpty()) {
+        check(nonNativeTargets.isEmpty() && unsupportedNativeTargets.isEmpty()) {
             buildString {
-                appendLine("compose.nativeApplication.targets supports only Kotlin/Native macOS targets for now:")
+                appendLine("compose.nativeApplication.targets supports only Kotlin/Native desktop targets (macOS, Windows, Linux):")
                 nonNativeTargets.forEach { appendLine("* '${it.name}' is not a native target;") }
-                nonMacOSTargets.forEach { appendLine("* '${it.name}' is not a macOS target;") }
+                unsupportedNativeTargets.forEach { appendLine("* '${it.name}' (${it.konanTarget.family}) is not a supported desktop native target;") }
             }
-
         }
     }
 

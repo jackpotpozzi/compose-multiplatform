@@ -17,6 +17,16 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinMetadataTarget
 import org.jetbrains.kotlin.tooling.core.withClosure
 import java.io.File
 
+internal const val COMPOSE_RESOURCES_GROUP = "org.jetbrains.compose.components"
+internal const val COMPOSE_RESOURCES_ARTIFACT = "components-resources"
+
+internal fun isComposeResourcesDependency(group: String?, name: String?, version: String?): Boolean {
+    if (group != COMPOSE_RESOURCES_GROUP || name != COMPOSE_RESOURCES_ARTIFACT) return false
+    if ("$group:$name:$version" == ComposePlugin.CommonComponentsDependencies.resources) return true
+    if (version == null || version.contains("-native")) return true
+    return false
+}
+
 internal fun Project.configureComposeResourcesGeneration(
     kotlinExtension: KotlinProjectExtension,
     resClassSourceSetName: String,
@@ -35,8 +45,7 @@ internal fun Project.configureComposeResourcesGeneration(
                     getByName(commonSourceSet.implementationConfigurationName).allDependencies +
                             getByName(commonSourceSet.apiConfigurationName).allDependencies
                 }.any { dep ->
-                    val depStringNotation = dep.let { "${it.group}:${it.name}:${it.version}" }
-                    depStringNotation == ComposePlugin.CommonComponentsDependencies.resources
+                    isComposeResourcesDependency(dep.group, dep.name, dep.version)
                 }
             }
 

@@ -57,6 +57,7 @@ private fun Project.onKgpApplied(config: Provider<ResourcesExtension>, kgp: Kotl
     }
 
     configureSyncIosComposeResources(kotlinExtension)
+    configureNativeDesktopResources(kotlinExtension, kmpResourcesAreAvailable)
 }
 
 internal fun Project.onKotlinJvmApplied(config: Provider<ResourcesExtension>) {

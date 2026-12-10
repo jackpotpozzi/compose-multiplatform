@@ -28,6 +28,7 @@ import org.jetbrains.compose.web.internal.configureWeb
 import org.jetbrains.kotlin.gradle.plugin.KotlinDependencyHandler
 
 internal val composeVersion get() = ComposeBuildConfig.composeVersion
+internal val skikoVersion get() = ComposeBuildConfig.skikoVersion
 internal val composeMaterial3Version get() = ComposeBuildConfig.composeMaterial3Version
 
 abstract class ComposePlugin : Plugin<Project> {

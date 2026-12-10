@@ -61,6 +61,14 @@ subprojects {
                     name = "LocalDir"
                     url = rootProject.buildDir.resolve("repo").toURI()
                 }
+
+                val localM2Dir = System.getenv("COMPOSE_NATIVE_LOCAL_REPO")
+                    ?: System.getenv("LOCAL_M2")
+                    ?: rootProject.projectDir.resolve("../../.m2").canonicalPath
+                maven {
+                    name = "LocalM2"
+                    url = file(localM2Dir).toURI()
+                }
             }
         }
     }
@@ -144,6 +152,15 @@ tasks.register("publishToMavenLocal") {
     for (subproject in subprojects) {
         subproject.plugins.withId("maven-publish") {
             publishToMavenLocal.dependsOn("${subproject.path}:publishToMavenLocal")
+        }
+    }
+}
+
+tasks.register("publishToLocalM2") {
+    val publishToLocalM2 = this
+    for (subproject in subprojects) {
+        subproject.plugins.withId("maven-publish") {
+            publishToLocalM2.dependsOn("${subproject.path}:publishAllPublicationsToLocalM2Repository")
         }
     }
 }

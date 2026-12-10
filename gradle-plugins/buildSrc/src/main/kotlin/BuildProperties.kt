@@ -14,6 +14,10 @@ object BuildProperties {
     fun composeVersion(project: Project): String =
         System.getenv("COMPOSE_GRADLE_PLUGIN_COMPOSE_VERSION")
             ?: project.findProperty("compose.version") as String
+    fun skikoVersion(project: Project): String =
+        System.getenv("SKIKO_VERSION")
+            ?: (project.findProperty("skiko.version") as? String)
+            ?: "0.156.1-native1"
     fun composeMaterial3Version(project: Project): String =
         project.findProperty("compose.material3.version") as String
     fun testsAndroidxCompilerVersion(project: Project): String =
