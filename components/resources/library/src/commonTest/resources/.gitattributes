@@ -1,0 +1,2 @@
+# Compose Value Resource (.cvr) files use exact byte offsets and must keep LF endings on all OSes.
+*.cvr text eol=lf
