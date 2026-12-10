@@ -1,5 +1,12 @@
 pluginManagement {
+    val nativeLocalRepo = file(
+        System.getenv("COMPOSE_NATIVE_LOCAL_REPO")
+            ?: System.getenv("LOCAL_M2")
+            ?: rootDir.resolve("../../.m2").canonicalPath
+    )
+
     repositories {
+        maven(nativeLocalRepo.toURI())
         google()
         mavenCentral {
             url = uri("https://cache-redirector.jetbrains.com/maven-central")
@@ -28,7 +35,14 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
+    val nativeLocalRepo = file(
+        System.getenv("COMPOSE_NATIVE_LOCAL_REPO")
+            ?: System.getenv("LOCAL_M2")
+            ?: rootDir.resolve("../../.m2").canonicalPath
+    )
+
     repositories {
+        maven(nativeLocalRepo.toURI())
         if (extra["compose.useMavenLocal"] == "true") {
             mavenLocal() // mavenLocal should be the first to get the correct version of skiko during a local build.
         }
@@ -42,6 +56,9 @@ dependencyResolutionManagement {
     versionCatalogs {
         create("libs") {
             version("compose", extra["compose.version"].toString())
+            if (extra.has("compose.material3.version")) {
+                version("material3", extra["compose.material3.version"].toString())
+            }
         }
     }
 }

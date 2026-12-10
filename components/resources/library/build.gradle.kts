@@ -61,6 +61,8 @@ kotlin {
         binaries.executable()
     }
     macosArm64()
+    mingwX64()
+    linuxX64()
 
     applyDefaultHierarchyTemplate()
     sourceSets {
@@ -149,6 +151,24 @@ kotlin {
         val nativeTest by getting {
             dependsOn(skikoTest)
             dependsOn(blockingTest)
+        }
+        val nativeDesktopMain by creating {
+            dependsOn(nativeMain)
+        }
+        val nativeDesktopTest by creating {
+            dependsOn(nativeTest)
+        }
+        val mingwMain by getting {
+            dependsOn(nativeDesktopMain)
+        }
+        val mingwTest by getting {
+            dependsOn(nativeDesktopTest)
+        }
+        val linuxMain by getting {
+            dependsOn(nativeDesktopMain)
+        }
+        val linuxTest by getting {
+            dependsOn(nativeDesktopTest)
         }
         val webMain by getting {
             dependsOn(skikoMain)
