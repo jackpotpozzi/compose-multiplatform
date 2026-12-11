@@ -45,6 +45,12 @@ internal const val SKIKO_MINGW_RUNTIME_ARTIFACT = "skiko-mingwx64-runtime-window
 internal const val SKIKO_NATIVE_WIN_RUNTIME_DIR_ENV = "SKIKO_NATIVE_WIN_RUNTIME_DIR"
 internal val SKIKO_WINDOWS_RUNTIME_FILES = setOf("skiko-native-windows-x64.dll", "icudtl.dat")
 
+internal fun copyComposeResourcesNativeTaskName(targetName: String, binaryName: String): String =
+    "copyComposeResourcesFor${targetName.uppercaseFirstChar()}${binaryName.uppercaseFirstChar()}"
+
+internal fun stageSkikoNativeRuntimeTaskName(targetName: String, binaryName: String): String =
+    "stageSkikoNativeRuntimeFor${targetName.uppercaseFirstChar()}${binaryName.uppercaseFirstChar()}"
+
 @OptIn(ComposeKotlinGradlePluginApi::class)
 internal fun Project.configureNativeDesktopResources(
     kotlinExtension: KotlinMultiplatformExtension,
@@ -57,11 +63,8 @@ internal fun Project.configureNativeDesktopResources(
         nativeTarget.binaries.withType(NativeBinary::class.java)
             .matching { binary -> binary is Executable || binary is TestExecutable }
             .all { binary ->
-                val targetSuffix = nativeTarget.targetName.uppercaseFirstChar()
-                val binarySuffix = binary.name.uppercaseFirstChar()
-
                 val copyResourcesTask = tasks.registerOrConfigure<Copy>(
-                    "copyComposeResourcesFor$targetSuffix$binarySuffix"
+                    copyComposeResourcesNativeTaskName(nativeTarget.targetName, binary.name)
                 ) {
                     duplicatesStrategy = DuplicatesStrategy.INCLUDE
                     from({
@@ -78,7 +81,7 @@ internal fun Project.configureNativeDesktopResources(
                 binary.linkTaskProvider.dependsOn(copyResourcesTask)
 
                 if (family == Family.MINGW) {
-                    configureWindowsSkikoRuntimeStaging(nativeTarget, binary, targetSuffix, binarySuffix)
+                    configureWindowsSkikoRuntimeStaging(nativeTarget, binary)
                 }
             }
     }
@@ -86,9 +89,7 @@ internal fun Project.configureNativeDesktopResources(
 
 private fun Project.configureWindowsSkikoRuntimeStaging(
     nativeTarget: KotlinNativeTarget,
-    binary: NativeBinary,
-    targetSuffix: String,
-    binarySuffix: String
+    binary: NativeBinary
 ) {
     val compilationConfigs = (binary.compilation.associatedCompilations + binary.compilation)
         .flatMap { compilation ->
@@ -139,7 +140,7 @@ private fun Project.configureWindowsSkikoRuntimeStaging(
     }.files
 
     val stageTask = tasks.registerOrConfigure<StageSkikoNativeRuntimeTask>(
-        "stageSkikoNativeRuntimeFor$targetSuffix$binarySuffix"
+        stageSkikoNativeRuntimeTaskName(nativeTarget.targetName, binary.name)
     ) {
         runtimeArtifacts.from(resolvedRuntimeConfigFiles)
         directRuntimeFiles.forEach { runtimeArtifacts.from(it) }

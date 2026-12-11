@@ -15,6 +15,8 @@ import org.gradle.api.artifacts.dsl.RepositoryHandler
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 import org.gradle.api.plugins.ExtensionAware
 import org.jetbrains.compose.desktop.DesktopExtension
+import org.jetbrains.compose.desktop.NativeDesktopExtension
+import org.jetbrains.compose.desktop.configureNativeDesktopPackaging
 import org.jetbrains.compose.desktop.application.internal.configureDesktop
 import org.jetbrains.compose.desktop.preview.internal.initializePreview
 import org.jetbrains.compose.experimental.internal.configureExperimentalTargetsFlagsCheck
@@ -35,6 +37,9 @@ abstract class ComposePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val composeExtension = project.extensions.create("compose", ComposeExtension::class.java, project)
         val desktopExtension = composeExtension.extensions.create("desktop", DesktopExtension::class.java)
+        val nativeDesktopExtension = composeExtension.extensions.create(
+            "nativeDesktop", NativeDesktopExtension::class.java, project
+        )
         val resourcesExtension = composeExtension.extensions.create("resources", ResourcesExtension::class.java)
         val dependencyCompatibilityExtension = composeExtension.extensions.create(
             "dependencyCompatibility", DependencyCompatibilityExtension::class.java
@@ -52,6 +57,7 @@ abstract class ComposePlugin : Plugin<Project> {
         project.checkComposeCompilerPlugin()
 
         project.configureComposeResources(resourcesExtension)
+        project.configureNativeDesktopPackaging(nativeDesktopExtension)
 
         project.configureWeb()
 
