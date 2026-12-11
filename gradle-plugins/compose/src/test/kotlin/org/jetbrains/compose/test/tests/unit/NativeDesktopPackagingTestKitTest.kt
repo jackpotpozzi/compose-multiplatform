@@ -8,6 +8,11 @@ package org.jetbrains.compose.test.tests.unit
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.jetbrains.compose.ComposeBuildConfig
+import org.jetbrains.compose.desktop.application.internal.nsis.NsisToolset
+import org.jetbrains.compose.desktop.application.internal.nsis.UTF8_BOM
+import org.jetbrains.compose.internal.utils.OS
+import org.jetbrains.compose.internal.utils.currentOS
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -37,10 +42,9 @@ class NativeDesktopPackagingTestKitTest {
         skikoFallbackDir.resolve("skiko-native-windows-x64.dll").writeText("REAL-STAGED-SKIKO-DLL")
         skikoFallbackDir.resolve("icudtl.dat").writeText("REAL-STAGED-ICUDTL")
 
-        projectDir.resolve("icons").apply { mkdirs() }.apply {
-            resolve("beaton.ico").writeText("WIN-ICO-DATA")
-            resolve("beaton.png").writeText("LINUX-PNG-DATA")
-        }
+        val icoFile = projectDir.resolve("icons/beaton.ico")
+        WindowsPeResourcesTest.writeMinimalValidIco(icoFile)
+        projectDir.resolve("icons/beaton.png").writeText("LINUX-PNG-DATA")
 
         val extraWinDir = projectDir.resolve("native-extra/windows").apply { mkdirs() }
         extraWinDir.resolve("libvlc.dll").writeText("WIN-LIBVLC")
@@ -178,6 +182,11 @@ class NativeDesktopPackagingTestKitTest {
                         "stageSkikoNativeRuntimeForMingwX64ReleaseExecutable"
                     ),
                     "packageNativeZipReleaseWindows" to setOf("packageNativeReleaseWindows"),
+                    "generateNativeNsisScriptReleaseWindows" to setOf("packageNativeReleaseWindows"),
+                    "packageNativeNsisReleaseWindows" to setOf(
+                        "generateNativeNsisScriptReleaseWindows",
+                        "packageNativeReleaseWindows"
+                    ),
                     "packageNativeDebugLinux" to setOf(
                         "linkDebugExecutableLinuxX64",
                         "copyComposeResourcesForLinuxX64DebugExecutable"
@@ -186,7 +195,8 @@ class NativeDesktopPackagingTestKitTest {
                         "linkReleaseExecutableLinuxX64",
                         "copyComposeResourcesForLinuxX64ReleaseExecutable"
                     ),
-                    "packageNativeTarReleaseLinux" to setOf("packageNativeReleaseLinux")
+                    "packageNativeTarReleaseLinux" to setOf("packageNativeReleaseLinux"),
+                    "packageNativeAppImageReleaseLinux" to setOf("packageNativeReleaseLinux")
                 )
                 val resolvedDeps = expectedDeps.keys.associateWith { taskName ->
                     val t = tasks.getByName(taskName)
@@ -220,22 +230,27 @@ class NativeDesktopPackagingTestKitTest {
         assertEquals(TaskOutcome.SUCCESS, wiringResult.task(":verifyNativeDesktopTaskWiring")?.outcome)
         assertTrue(wiringResult.output.contains("NATIVE_DESKTOP_TASK_WIRING_OK"))
 
-        // 2. Run Windows & Linux debug + release packaging and release zip/tar archives
+        // 2. Run Windows & Linux debug + release packaging, zip/tar archives, and NSIS generation (+ compile when makensis available)
+        val hasLocalMakensis = currentOS == OS.Windows && NsisToolset.findInstalledMakensis() != null
+        val requestedTasks = mutableListOf(
+            "packageNativeDebugWindows",
+            "packageNativeZipReleaseWindows",
+            "generateNativeNsisScriptReleaseWindows",
+            "packageNativeDebugLinux",
+            "packageNativeTarReleaseLinux"
+        ).apply {
+            if (hasLocalMakensis) {
+                add("packageNativeNsisReleaseWindows")
+            }
+        }
         val buildResult = GradleRunner.create()
             .withProjectDir(projectDir)
             .withEnvironment(env)
-            .withArguments(
-                "packageNativeDebugWindows",
-                "packageNativeZipReleaseWindows",
-                "packageNativeDebugLinux",
-                "packageNativeTarReleaseLinux",
-                "--configuration-cache",
-                "--stacktrace"
-            )
+            .withArguments(requestedTasks + listOf("--configuration-cache", "--stacktrace"))
             .forwardOutput()
             .build()
 
-        listOf(
+        val expectedExecutedTasks = mutableListOf(
             ":copyComposeResourcesForMingwX64DebugExecutable",
             ":stageSkikoNativeRuntimeForMingwX64DebugExecutable",
             ":linkDebugExecutableMingwX64",
@@ -245,6 +260,7 @@ class NativeDesktopPackagingTestKitTest {
             ":linkReleaseExecutableMingwX64",
             ":packageNativeReleaseWindows",
             ":packageNativeZipReleaseWindows",
+            ":generateNativeNsisScriptReleaseWindows",
             ":copyComposeResourcesForLinuxX64DebugExecutable",
             ":linkDebugExecutableLinuxX64",
             ":packageNativeDebugLinux",
@@ -252,7 +268,16 @@ class NativeDesktopPackagingTestKitTest {
             ":linkReleaseExecutableLinuxX64",
             ":packageNativeReleaseLinux",
             ":packageNativeTarReleaseLinux"
-        ).forEach { taskPath ->
+        ).apply {
+            if (currentOS == OS.Windows) {
+                add(":compileNativeWindowsResourcesDebug")
+                add(":compileNativeWindowsResourcesRelease")
+            }
+            if (hasLocalMakensis) {
+                add(":packageNativeNsisReleaseWindows")
+            }
+        }
+        expectedExecutedTasks.forEach { taskPath ->
             val outcome = buildResult.task(taskPath)?.outcome
             assertNotNull(outcome, "Expected task $taskPath to execute")
             assertTrue(
@@ -278,9 +303,18 @@ class NativeDesktopPackagingTestKitTest {
         assertEquals("WIN-LIBVLC", winReleaseDir.resolve("libvlc.dll").readText())
         assertEquals("WIN-MP4-PLUGIN", winReleaseDir.resolve("plugins/demux/libmp4_plugin.dll").readText())
         assertEquals("WIN-CEF", winReleaseDir.resolve("cef-win.dll").readText())
-        assertEquals("WIN-ICO-DATA", winReleaseDir.resolve("BeatON.ico").readText())
+        assertArrayEquals(icoFile.readBytes(), winReleaseDir.resolve("BeatON.ico").readBytes())
         assertTrue(winReleaseDir.resolve("url-schemes.properties").readText().contains("app.urlSchemes=beaton,beaton-oauth"))
         assertTrue(winReleaseDir.resolve("register-url-schemes.ps1").readText().contains("'beaton', 'beaton-oauth'"))
+
+        // Verify generated NSIS script and (when makensis is present) compiled Setup .exe
+        val generatedNsi = projectDir.resolve("build/compose/tmp/nsis/generateNativeNsisScriptReleaseWindows/installer.nsi")
+        assertTrue(generatedNsi.isFile, "Expected generated installer.nsi")
+        assertTrue(generatedNsi.readText(Charsets.UTF_8).startsWith(UTF8_BOM))
+        if (hasLocalMakensis) {
+            val setupExe = projectDir.resolve("build/compose/native-dist/windows-release/BeatON-2.0.1-Setup-x64.exe")
+            assertTrue(setupExe.isFile && setupExe.length() > 10_000, "Expected compiled NSIS Setup exe at $setupExe")
+        }
 
         // 4. Verify Windows release ZIP archive contents
         val winZip = projectDir.resolve("build/compose/native-dist/windows-release/BeatON-2.0.1-windows-x64.zip")
@@ -313,6 +347,7 @@ class NativeDesktopPackagingTestKitTest {
         assertEquals("LINUX-MP4-PLUGIN", linuxReleaseDir.resolve("usr/lib/vlc/plugins/libmp4_plugin.so").readText())
         assertEquals("LINUX-CEF", linuxReleaseDir.resolve("usr/lib/libcef.so").readText())
         assertEquals("LINUX-PNG-DATA", linuxReleaseDir.resolve("BeatON.png").readText())
+        assertEquals("LINUX-PNG-DATA", linuxReleaseDir.resolve(".DirIcon").readText())
 
         val desktopText = linuxReleaseDir.resolve("BeatON.desktop").readText()
         assertTrue(desktopText.contains("Name=BeatON\n"))
@@ -325,6 +360,7 @@ class NativeDesktopPackagingTestKitTest {
 
         val appRunText = linuxReleaseDir.resolve("AppRun").readText()
         assertTrue(appRunText.startsWith("#!/usr/bin/env sh\n"))
+        assertTrue(appRunText.contains("export APPDIR=\"\$HERE\"\n"))
         assertTrue(appRunText.contains("LD_LIBRARY_PATH="))
         assertTrue(appRunText.contains("exec \"\$HERE/usr/bin/BeatON\" \"\$@\""))
 
@@ -350,14 +386,7 @@ class NativeDesktopPackagingTestKitTest {
         val cachedResult = GradleRunner.create()
             .withProjectDir(projectDir)
             .withEnvironment(env)
-            .withArguments(
-                "packageNativeDebugWindows",
-                "packageNativeZipReleaseWindows",
-                "packageNativeDebugLinux",
-                "packageNativeTarReleaseLinux",
-                "--configuration-cache",
-                "--stacktrace"
-            )
+            .withArguments(requestedTasks + listOf("--configuration-cache", "--stacktrace"))
             .forwardOutput()
             .build()
         assertTrue(
@@ -366,6 +395,10 @@ class NativeDesktopPackagingTestKitTest {
         )
         assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":packageNativeReleaseWindows")?.outcome)
         assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":packageNativeZipReleaseWindows")?.outcome)
+        assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":generateNativeNsisScriptReleaseWindows")?.outcome)
+        if (hasLocalMakensis) {
+            assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":packageNativeNsisReleaseWindows")?.outcome)
+        }
         assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":packageNativeReleaseLinux")?.outcome)
         assertEquals(TaskOutcome.UP_TO_DATE, cachedResult.task(":packageNativeTarReleaseLinux")?.outcome)
     }

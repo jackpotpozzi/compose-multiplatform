@@ -635,10 +635,12 @@ abstract class AbstractJPackageTask @Inject constructor(
     override fun jvmToolEnvironment(): MutableMap<String, String> =
         super.jvmToolEnvironment().apply {
             if (currentOS == OS.Windows) {
-                val wixDir = wixToolsetDir.ioFile
-                val wixPath = wixDir.absolutePath
-                val path = System.getenv("PATH") ?: ""
-                put("PATH", "$wixPath;$path")
+                val wixDir = wixToolsetDir.ioFileOrNull
+                if (wixDir != null) {
+                    val wixPath = wixDir.absolutePath
+                    val path = System.getenv("PATH") ?: ""
+                    put("PATH", "$wixPath;$path")
+                }
             }
         }
 

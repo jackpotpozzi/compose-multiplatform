@@ -21,6 +21,7 @@ internal fun JvmApplicationContext.validatePackageVersions() {
             TargetFormat.Deb -> DebVersionChecker
             TargetFormat.Rpm -> RpmVersionChecker
             TargetFormat.Msi, TargetFormat.Exe -> WindowsVersionChecker
+            TargetFormat.Nsis -> null
             TargetFormat.Dmg, TargetFormat.Pkg -> MacVersionChecker
         }
 
@@ -103,6 +104,7 @@ private fun dslPropertiesFor(
         TargetFormat.Pkg -> "$macOS.pkgPackageVersion"
         TargetFormat.Exe -> "$windows.exePackageVersion"
         TargetFormat.Msi -> "$windows.msiPackageVersion"
+        TargetFormat.Nsis -> "$windows.nsisPackageVersion"
     }
     val osSettingsProperty: String = when (targetFormat.targetOS) {
         OS.Linux -> "$linux.$packageVersion"

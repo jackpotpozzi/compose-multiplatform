@@ -13,8 +13,14 @@ import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.jvm.tasks.Jar
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.internal.nsis.GenerateNsisScriptTask
+import org.jetbrains.compose.desktop.application.internal.nsis.NsisToolset
+import org.jetbrains.compose.desktop.application.internal.nsis.PackageNsisTask
 import org.jetbrains.compose.desktop.application.internal.validation.validatePackageVersions
 import org.jetbrains.compose.desktop.application.tasks.*
+import org.jetbrains.compose.desktop.nsis.NsisCompression
+import org.jetbrains.compose.desktop.nsis.NsisUiStyle
+import org.jetbrains.compose.desktop.nsis.WindowsInstallMode
 import org.jetbrains.compose.desktop.tasks.AbstractJarsFlattenTask
 import org.jetbrains.compose.desktop.tasks.AbstractUnpackDefaultComposeApplicationResourcesTask
 import org.jetbrains.compose.internal.utils.*
@@ -35,7 +41,10 @@ internal fun JvmApplicationContext.configureJvmApplication() {
     val commonTasks = configureCommonJvmDesktopTasks()
     configurePackagingTasks(commonTasks)
     copy(buildType = app.buildTypes.release).configurePackagingTasks(commonTasks)
-    if (currentOS == OS.Windows) {
+    val needsWix = app.nativeDistributions.targetFormats.any {
+        it == TargetFormat.Msi || it == TargetFormat.Exe
+    }
+    if (currentOS == OS.Windows && needsWix) {
         configureWix()
     }
 }
@@ -170,32 +179,39 @@ private fun JvmApplicationContext.configurePackagingTasks(
     }
 
     val packageFormats = app.nativeDistributions.targetFormats.map { targetFormat ->
-        val packageFormat = tasks.register<AbstractJPackageTask>(
-            taskNameAction = "package",
-            taskNameObject = targetFormat.name,
-            args = listOf(targetFormat)
-        ) {
-            configurePackageTask(
-                packageTask = this,
-                createAppImage = createDistributable,
-                checkRuntime = commonTasks.checkRuntime,
+        if (targetFormat == TargetFormat.Nsis) {
+            configureJvmNsisPackaging(
+                createDistributable = createDistributable,
                 unpackDefaultResources = commonTasks.unpackDefaultResources
             )
-        }
-
-        if (targetFormat.isCompatibleWith(OS.MacOS)) {
-            tasks.register<AbstractNotarizationTask>(
-                taskNameAction = "notarize",
+        } else {
+            val packageFormat = tasks.register<AbstractJPackageTask>(
+                taskNameAction = "package",
                 taskNameObject = targetFormat.name,
                 args = listOf(targetFormat)
             ) {
-                dependsOn(packageFormat)
-                inputDir.set(packageFormat.flatMap { it.destinationDir })
-                configureCommonNotarizationSettings(this)
+                configurePackageTask(
+                    packageTask = this,
+                    createAppImage = createDistributable,
+                    checkRuntime = commonTasks.checkRuntime,
+                    unpackDefaultResources = commonTasks.unpackDefaultResources
+                )
             }
-        }
 
-        packageFormat
+            if (targetFormat.isCompatibleWith(OS.MacOS)) {
+                tasks.register<AbstractNotarizationTask>(
+                    taskNameAction = "notarize",
+                    taskNameObject = targetFormat.name,
+                    args = listOf(targetFormat)
+                ) {
+                    dependsOn(packageFormat)
+                    inputDir.set(packageFormat.flatMap { it.destinationDir })
+                    configureCommonNotarizationSettings(this)
+                }
+            }
+
+            packageFormat
+        }
     }
 
     val packageForCurrentOS = tasks.register<DefaultTask>(
@@ -491,5 +507,93 @@ private fun JvmApplicationContext.configurePackageUberJarForCurrentOS(
 
     jar.doLast {
         jar.logger.lifecycle("The jar is written to ${jar.archiveFile.ioFile.canonicalPath}")
+    }
+}
+
+private fun JvmApplicationContext.configureJvmNsisPackaging(
+    createDistributable: TaskProvider<AbstractCreateDistributableTask>,
+    unpackDefaultResources: TaskProvider<AbstractUnpackDefaultComposeApplicationResourcesTask>
+): TaskProvider<PackageNsisTask> {
+    val pkgNameProvider = packageNameProvider
+    val pkgVersionProvider = packageVersionFor(TargetFormat.Nsis)
+    val winSettings = app.nativeDistributions.windows
+    val dists = app.nativeDistributions
+
+    val stagedAppDirProvider = createDistributable
+        .flatMap { it.destinationDir }
+        .zip(pkgNameProvider) { distDir, name -> distDir.dir(name) }
+
+    val installerFileProvider = dists.outputBaseDir
+        .zip(pkgNameProvider) { baseDir, name ->
+            baseDir.dir("$appDirName/${TargetFormat.Nsis.outputDirName}") to name
+        }
+        .zip(pkgVersionProvider) { (outDir, name), version ->
+            outDir.file("$name-$version-Setup-x64.exe")
+        }
+
+    val scriptDirProvider = appTmpDir.dir("nsis")
+
+    val generateScript = tasks.register<GenerateNsisScriptTask>(
+        taskNameAction = "generate",
+        taskNameObject = "jvmNsisScript"
+    ) {
+        enabled = TargetFormat.Nsis.isCompatibleWithCurrentOS
+        dependsOn(createDistributable, unpackDefaultResources)
+
+        appName.set(pkgNameProvider)
+        appVersion.set(pkgVersionProvider)
+        executableName.set(pkgNameProvider.map { name ->
+            if (name.endsWith(".exe", ignoreCase = true)) name else "$name.exe"
+        })
+        vendor.set(nullableProvider { dists.vendor })
+        appDescription.set(nullableProvider { dists.description })
+        copyright.set(nullableProvider { dists.copyright })
+        upgradeUuid.set(nullableProvider { winSettings.upgradeUuid })
+        installMode.set(provider {
+            if (winSettings.perUserInstall) WindowsInstallMode.PER_USER else WindowsInstallMode.PER_MACHINE
+        })
+        installerUi.set(NsisUiStyle.WIZARD)
+        dirChooser.set(provider { winSettings.dirChooser })
+        desktopShortcut.set(provider { winSettings.shortcut })
+        startMenuGroup.set(provider { winSettings.menuGroup.orEmpty() })
+        autostartOption.set(false)
+        launchAfterInstall.set(true)
+        compression.set(NsisCompression.LZMA_SOLID)
+        minWindowsBuild.set(19041)
+        languages.set(listOf("English"))
+        urlSchemes.set(emptyList())
+        fileAssociations.set(provider { winSettings.fileAssociations.toList() })
+        appDataPaths.set(emptyList())
+        preInstallExitArg.set("--exit")
+        preUninstallArg.set("")
+        preUninstallRemoveDataArg.set("")
+        iconFile.set(winSettings.iconFile.orElse(unpackDefaultResources.get { windowsIcon }))
+        licenseFile.set(dists.licenseFile)
+        stagedAppDir.set(stagedAppDirProvider)
+        targetInstallerFile.set(installerFileProvider)
+        scriptOutputDir.set(scriptDirProvider)
+        mainScriptFile.set(scriptDirProvider.map { it.file("installer.nsi") })
+    }
+
+    val managedNsis = NsisToolset.registerManagedDownloadIfEnabled(project)
+
+    return tasks.register<PackageNsisTask>(
+        taskNameAction = "package",
+        taskNameObject = TargetFormat.Nsis.name
+    ) {
+        enabled = TargetFormat.Nsis.isCompatibleWithCurrentOS
+        dependsOn(generateScript, createDistributable)
+        if (managedNsis != null) {
+            dependsOn(managedNsis.first)
+            managedNsisDir.set(managedNsis.second)
+        }
+        scriptDir.set(generateScript.flatMap { it.scriptOutputDir })
+        mainScriptFile.set(generateScript.flatMap { it.mainScriptFile })
+        stagedAppDir.set(stagedAppDirProvider)
+        nsisPathProperty.set(project.providers.gradleProperty(NsisToolset.NSIS_PATH_PROPERTY))
+        nsisPathEnv.set(project.providers.environmentVariable(NsisToolset.NSIS_PATH_ENV_VAR))
+        signingEnabled.set(false)
+        uninstallerSigningWorkaround.set(true)
+        outputInstallerFile.set(installerFileProvider)
     }
 }

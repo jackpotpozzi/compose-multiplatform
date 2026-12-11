@@ -18,7 +18,8 @@ enum class TargetFormat(
     Dmg("dmg", OS.MacOS),
     Pkg("pkg", OS.MacOS),
     Exe("exe", OS.Windows),
-    Msi("msi", OS.Windows);
+    Msi("msi", OS.Windows),
+    Nsis("nsis", OS.Windows);
 
     val isCompatibleWithCurrentOS: Boolean by lazy { isCompatibleWith(currentOS) }
 
@@ -30,6 +31,6 @@ enum class TargetFormat(
     val fileExt: String
         get() {
             check(this != AppImage) { "$this cannot have a file extension" }
-            return ".$id"
+            return if (this == Nsis) ".exe" else ".$id"
         }
 }

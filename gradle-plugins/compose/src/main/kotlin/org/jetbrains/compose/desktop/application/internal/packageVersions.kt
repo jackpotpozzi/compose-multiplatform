@@ -30,6 +30,7 @@ private fun JvmApplicationDistributions.packageVersionFor(
         TargetFormat.Pkg -> macOS.pkgPackageVersion
         TargetFormat.Exe -> windows.exePackageVersion
         TargetFormat.Msi -> windows.msiPackageVersion
+        TargetFormat.Nsis -> windows.nsisPackageVersion ?: windows.exePackageVersion
     }
     val osSpecificVersion: String? = when (targetFormat.targetOS) {
         OS.Linux -> linux.packageVersion

@@ -5,6 +5,7 @@
 
 package org.jetbrains.compose.desktop
 
+import org.gradle.api.Action
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -20,6 +21,7 @@ import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -28,9 +30,21 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.bundling.Compression
 import org.gradle.api.tasks.bundling.Tar
 import org.gradle.api.tasks.bundling.Zip
+import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
+import org.jetbrains.compose.desktop.application.internal.appimage.AppImageToolset
+import org.jetbrains.compose.desktop.application.internal.appimage.PackageNativeLinuxAppImageTask
+import org.jetbrains.compose.desktop.application.internal.nsis.CompileNativeWindowsResourcesTask
+import org.jetbrains.compose.desktop.application.internal.nsis.GenerateNsisScriptTask
+import org.jetbrains.compose.desktop.application.internal.nsis.NsisToolset
+import org.jetbrains.compose.desktop.application.internal.nsis.PackageNsisTask
+import org.jetbrains.compose.desktop.application.internal.nsis.WindowsPeResources
+import org.jetbrains.compose.desktop.nsis.NativeDesktopLinuxSettings
+import org.jetbrains.compose.desktop.nsis.NativeDesktopWindowsSettings
 import org.jetbrains.compose.internal.KOTLIN_MPP_PLUGIN_ID
+import org.jetbrains.compose.internal.utils.OS
 import org.jetbrains.compose.internal.utils.clearDirs
+import org.jetbrains.compose.internal.utils.currentOS
 import org.jetbrains.compose.internal.utils.ioFile
 import org.jetbrains.compose.internal.utils.ioFileOrNull
 import org.jetbrains.compose.internal.utils.uppercaseFirstChar
@@ -42,6 +56,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.mpp.Executable
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.konan.target.Family
+import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.inject.Inject
 
@@ -122,6 +137,43 @@ abstract class NativeDesktopExtension @Inject constructor(
      * Optional application description used as `Comment=` in Linux `.desktop` and Windows metadata.
      */
     val description: Property<String> = objects.property(String::class.java)
+
+    /**
+     * Application vendor/publisher name used in Windows PE VersionInfo and Add/Remove Programs.
+     * Falls back to [appName] when blank.
+     */
+    val vendor: Property<String> = objects.property(String::class.java).convention("")
+
+    /**
+     * Optional legal copyright notice embedded in Windows PE resources and NSIS installer metadata.
+     */
+    val copyright: Property<String> = objects.property(String::class.java)
+
+    /**
+     * Optional reverse-DNS application identifier (e.g., `"com.monogon.beaton.desktop"`), used as
+     * Windows `System.AppUserModel.ID` on Start Menu shortcuts and ProgID prefix.
+     */
+    val identifier: Property<String> = objects.property(String::class.java)
+
+    /**
+     * Windows-specific NSIS installer and PE resource settings.
+     */
+    @get:Nested
+    val windows: NativeDesktopWindowsSettings = objects.newInstance(NativeDesktopWindowsSettings::class.java)
+
+    /**
+     * Linux-specific Type-2 AppImage packaging settings.
+     */
+    @get:Nested
+    val linux: NativeDesktopLinuxSettings = objects.newInstance(NativeDesktopLinuxSettings::class.java)
+
+    fun windows(action: Action<in NativeDesktopWindowsSettings>) {
+        action.execute(windows)
+    }
+
+    fun linux(action: Action<in NativeDesktopLinuxSettings>) {
+        action.execute(linux)
+    }
 }
 
 internal fun Project.configureNativeDesktopPackaging(extension: NativeDesktopExtension) {
@@ -142,12 +194,28 @@ internal fun Project.configureNativeDesktopPackaging(extension: NativeDesktopExt
     }
 }
 
-private fun Project.resolvePackagingTaskNames(
+private fun Project.onAfterEvaluate(action: () -> Unit) {
+    if (state.executed) {
+        action()
+    } else {
+        afterEvaluate { action() }
+    }
+}
+
+private data class NativePackagingTaskSuffix(
+    val prefixPart: String,
+    val buildTypeCap: String,
+    val targetPart: String
+) {
+    val variantSuffix: String get() = "$prefixPart$buildTypeCap$targetPart"
+}
+
+private fun Project.resolvePackagingTaskSuffix(
     binary: Executable,
     nativeTarget: KotlinNativeTarget,
     platformSuffix: String,
     archiveVerb: String
-): Pair<String, String> {
+): NativePackagingTaskSuffix {
     val buildTypeLower = binary.buildType.name.lowercase()
     val buildTypeCap = buildTypeLower.uppercaseFirstChar()
     val defaultBinaryName = "${buildTypeLower}Executable"
@@ -158,13 +226,12 @@ private fun Project.resolvePackagingTaskNames(
     }
     val candidatePackage = "packageNative$prefixPart$buildTypeCap$platformSuffix"
     val candidateArchive = "packageNative$archiveVerb$prefixPart$buildTypeCap$platformSuffix"
-    return if (candidatePackage !in tasks.names && candidateArchive !in tasks.names) {
-        candidatePackage to candidateArchive
+    val targetPart = if (candidatePackage !in tasks.names && candidateArchive !in tasks.names) {
+        ""
     } else {
-        val targetPart = nativeTarget.targetName.uppercaseFirstChar()
-        "packageNative$prefixPart$buildTypeCap$targetPart$platformSuffix" to
-            "packageNative$archiveVerb$prefixPart$buildTypeCap$targetPart$platformSuffix"
+        nativeTarget.targetName.uppercaseFirstChar()
     }
+    return NativePackagingTaskSuffix(prefixPart, buildTypeCap, targetPart)
 }
 
 private fun Project.configureWindowsNativePackaging(
@@ -173,12 +240,53 @@ private fun Project.configureWindowsNativePackaging(
     binary: Executable
 ) {
     val buildTypeLower = binary.buildType.name.lowercase()
-    val (packageTaskName, zipTaskName) = resolvePackagingTaskNames(
+    val suffix = resolvePackagingTaskSuffix(
         binary = binary,
         nativeTarget = nativeTarget,
         platformSuffix = "Windows",
         archiveVerb = "Zip"
     )
+    val variant = suffix.variantSuffix
+    val packageTaskName = "packageNative${variant}Windows"
+    val zipTaskName = "packageNativeZip${variant}Windows"
+    val peResourcesTaskName = "compileNativeWindowsResources$variant"
+    val generateNsisTaskName = "generateNativeNsisScript${variant}Windows"
+    val packageNsisTaskName = "packageNativeNsis${variant}Windows"
+
+    // 1. Windows PE Resource & Manifest compiler (app.manifest, VS_VERSION_INFO, .ico)
+    val peWorkDir = layout.buildDirectory.dir("compose/tmp/win-resources/$peResourcesTaskName-src")
+    val peCompiledFile = layout.buildDirectory.file("compose/tmp/win-resources/$peResourcesTaskName-out/app-resources.res")
+    val peResourcesTask = tasks.register(peResourcesTaskName, CompileNativeWindowsResourcesTask::class.java) { task ->
+        task.group = NATIVE_DESKTOP_TASK_GROUP
+        task.description = "Compiles Windows PE resources (manifest, version info, icon) for the $buildTypeLower binary."
+        task.appName.set(extension.appName)
+        task.appVersion.set(extension.appVersion)
+        task.vendor.set(extension.vendor)
+        task.appDescription.set(extension.description)
+        task.copyright.set(extension.copyright)
+        task.originalFilename.set(extension.appName.map { app ->
+            val trimmed = app.trim()
+            if (trimmed.endsWith(".exe", ignoreCase = true)) trimmed else "$trimmed.exe"
+        })
+        task.iconFile.set(extension.iconWindows)
+        task.konanDataDirEnv.set(providers.environmentVariable("KONAN_DATA_DIR"))
+        task.outputDir.set(peWorkDir)
+        task.compiledResourceFile.set(peCompiledFile)
+    }
+
+    onAfterEvaluate {
+        val konanDir = providers.environmentVariable("KONAN_DATA_DIR").orNull
+        val canCompileWinPe = currentOS == OS.Windows || WindowsPeResources.findWindres(konanDataDir = konanDir) != null
+        if (extension.windows.embedPeResources.getOrElse(true) && canCompileWinPe) {
+            val resPath = peCompiledFile.get().asFile.absolutePath
+            binary.linkerOpts(resPath)
+            binary.linkTaskProvider.configure { linkTask ->
+                linkTask.dependsOn(peResourcesTask)
+                linkTask.inputs.file(peResourcesTask.flatMap { it.compiledResourceFile })
+                    .withPathSensitivity(PathSensitivity.NAME_ONLY)
+            }
+        }
+    }
 
     val copyResourcesTaskName = copyComposeResourcesNativeTaskName(nativeTarget.targetName, binary.name)
     val stageSkikoTaskName = stageSkikoNativeRuntimeTaskName(nativeTarget.targetName, binary.name)
@@ -229,6 +337,95 @@ private fun Project.configureWindowsNativePackaging(
             spec.into(extension.appName)
         }
     }
+
+    // 2. NSIS 3.x script generator & setup .exe packager
+    val nsisFileNameProvider = extension.appName.zip(extension.appVersion) { app, ver ->
+        val cleanName = app.trim()
+        val cleanVer = ver.trim().ifEmpty { "1.0.0" }
+        if (buildTypeLower == "release") {
+            "$cleanName-$cleanVer-Setup-x64.exe"
+        } else {
+            "$cleanName-$cleanVer-$buildTypeLower-Setup-x64.exe"
+        }
+    }
+    val installerFileProvider = extension.outputDir
+        .dir("windows-$buildTypeLower")
+        .zip(nsisFileNameProvider) { dir, fileName -> dir.file(fileName) }
+    val nsisScriptDirProvider = layout.buildDirectory.dir("compose/tmp/nsis/$generateNsisTaskName")
+
+    val generateNsisTask = tasks.register(generateNsisTaskName, GenerateNsisScriptTask::class.java) { task ->
+        task.group = NATIVE_DESKTOP_TASK_GROUP
+        task.description = "Generates NSIS 3.x installer scripts and manifests for the Windows native desktop $buildTypeLower build."
+        task.dependsOn(packageTask)
+
+        task.appName.set(extension.appName)
+        task.appVersion.set(extension.appVersion)
+        task.executableName.set(extension.appName.map { app ->
+            val trimmed = app.trim()
+            if (trimmed.endsWith(".exe", ignoreCase = true)) trimmed else "$trimmed.exe"
+        })
+        task.vendor.set(extension.vendor)
+        task.appDescription.set(extension.description)
+        task.copyright.set(extension.copyright)
+        task.identifier.set(extension.identifier)
+        task.upgradeUuid.set(extension.windows.upgradeUuid)
+        task.installMode.set(extension.windows.installMode)
+        task.installerUi.set(extension.windows.installerUi)
+        task.dirChooser.set(extension.windows.dirChooser)
+        task.desktopShortcut.set(extension.windows.desktopShortcut)
+        task.startMenuGroup.set(extension.windows.startMenuGroup)
+        task.autostartOption.set(extension.windows.autostartOption)
+        task.launchAfterInstall.set(extension.windows.launchAfterInstall)
+        task.compression.set(extension.windows.compression)
+        task.minWindowsBuild.set(extension.windows.minWindowsBuild)
+        task.languages.set(extension.windows.languages)
+        task.urlSchemes.set(extension.urlSchemes)
+        task.fileAssociations.set(extension.windows.fileAssociations)
+        task.appDataPaths.set(extension.windows.appDataPaths)
+        task.preInstallExitArg.set(extension.windows.preInstallExitArg)
+        task.preUninstallArg.set(extension.windows.preUninstallArg)
+        task.preUninstallRemoveDataArg.set(extension.windows.preUninstallRemoveDataArg)
+        task.iconFile.set(extension.iconWindows)
+        task.headerImageFile.set(extension.windows.branding.headerImage)
+        task.sidebarImageFile.set(extension.windows.branding.sidebarImage)
+        task.licenseFile.set(extension.windows.branding.licenseFile)
+        task.customPreInstallNsi.set(extension.windows.customPreInstallNsi)
+        task.customPostInstallNsi.set(extension.windows.customPostInstallNsi)
+        task.customPreUninstallNsi.set(extension.windows.customPreUninstallNsi)
+        task.stagedAppDir.set(packageTask.flatMap { it.destinationDir })
+        task.targetInstallerFile.set(installerFileProvider)
+        task.scriptOutputDir.set(nsisScriptDirProvider)
+        task.mainScriptFile.set(nsisScriptDirProvider.map { it.file("installer.nsi") })
+    }
+
+    val packageNsisTask = tasks.register(packageNsisTaskName, PackageNsisTask::class.java) { task ->
+        task.group = NATIVE_DESKTOP_TASK_GROUP
+        task.description = "Builds a Windows NSIS 3.x Setup installer (.exe) for the native desktop $buildTypeLower build."
+        task.dependsOn(generateNsisTask, packageTask)
+
+        task.scriptDir.set(generateNsisTask.flatMap { it.scriptOutputDir })
+        task.mainScriptFile.set(generateNsisTask.flatMap { it.mainScriptFile })
+        task.stagedAppDir.set(packageTask.flatMap { it.destinationDir })
+        task.nsisToolDir.set(extension.windows.nsisToolDir)
+        task.nsisPathProperty.set(providers.gradleProperty(NsisToolset.NSIS_PATH_PROPERTY))
+        task.nsisPathEnv.set(providers.environmentVariable(NsisToolset.NSIS_PATH_ENV_VAR))
+        task.signingEnabled.set(extension.windows.signing.enabled)
+        task.signCommand.set(extension.windows.signing.signCommand)
+        task.uninstallerSigningWorkaround.set(extension.windows.signing.uninstallerWorkaround)
+        task.outputInstallerFile.set(installerFileProvider)
+    }
+
+    onAfterEvaluate {
+        val managedNsis = NsisToolset.registerManagedDownloadIfEnabled(this)
+        if (managedNsis != null) {
+            packageNsisTask.configure { task ->
+                task.managedNsisDir.set(managedNsis.second)
+                if (!extension.windows.nsisToolDir.isPresent) {
+                    task.dependsOn(managedNsis.first)
+                }
+            }
+        }
+    }
 }
 
 private fun Project.configureLinuxNativePackaging(
@@ -237,12 +434,16 @@ private fun Project.configureLinuxNativePackaging(
     binary: Executable
 ) {
     val buildTypeLower = binary.buildType.name.lowercase()
-    val (packageTaskName, tarTaskName) = resolvePackagingTaskNames(
+    val suffix = resolvePackagingTaskSuffix(
         binary = binary,
         nativeTarget = nativeTarget,
         platformSuffix = "Linux",
         archiveVerb = "Tar"
     )
+    val variant = suffix.variantSuffix
+    val packageTaskName = "packageNative${variant}Linux"
+    val tarTaskName = "packageNativeTar${variant}Linux"
+    val appImageTaskName = "packageNativeAppImage${variant}Linux"
 
     val copyResourcesTaskName = copyComposeResourcesNativeTaskName(nativeTarget.targetName, binary.name)
 
@@ -299,6 +500,51 @@ private fun Project.configureLinuxNativePackaging(
             spec.filesMatching("usr/bin/*") { details ->
                 if (!details.isDirectory) {
                     details.permissions { perms -> perms.unix("0755") }
+                }
+            }
+        }
+    }
+
+    val appImageFileNameProvider = extension.appName.zip(extension.appVersion) { app, ver ->
+        val cleanName = app.trim()
+        val cleanVer = ver.trim().ifEmpty { "1.0.0" }
+        if (buildTypeLower == "release") {
+            "$cleanName-$cleanVer-x86_64.AppImage"
+        } else {
+            "$cleanName-$cleanVer-$buildTypeLower-x86_64.AppImage"
+        }
+    }
+    val appImageFileProvider = extension.outputDir
+        .dir("linux-$buildTypeLower")
+        .zip(appImageFileNameProvider) { dir, fileName -> dir.file(fileName) }
+
+    val appImageTask = tasks.register(appImageTaskName, PackageNativeLinuxAppImageTask::class.java) { task ->
+        task.group = NATIVE_DESKTOP_TASK_GROUP
+        task.description = "Creates a Type-2 Linux AppImage for the native desktop $buildTypeLower build."
+        task.dependsOn(packageTask)
+
+        task.appDir.set(packageTask.flatMap { it.destinationDir })
+        task.appImageEnabled.set(extension.linux.appImageEnabled)
+        task.compression.set(extension.linux.appImageCompression)
+        task.updateInfo.set(extension.linux.appImageUpdateInfo)
+        task.appImageToolPath.set(extension.linux.appImageToolPath)
+        task.appImageRuntimePath.set(extension.linux.appImageRuntimePath)
+        task.appImageToolProperty.set(providers.gradleProperty(AppImageToolset.APPIMAGE_TOOL_PROPERTY))
+        task.appImageRuntimeProperty.set(providers.gradleProperty(AppImageToolset.APPIMAGE_RUNTIME_PROPERTY))
+        task.outputAppImage.set(appImageFileProvider)
+        task.onlyIf { (it as PackageNativeLinuxAppImageTask).appImageEnabled.getOrElse(true) }
+    }
+
+    onAfterEvaluate {
+        val managedRuntime = AppImageToolset.registerManagedRuntimeDownloadIfEnabled(this)
+        if (managedRuntime != null) {
+            appImageTask.configure { task ->
+                task.managedRuntimeFile.set(managedRuntime.second)
+                if (extension.linux.appImageEnabled.getOrElse(true) &&
+                    !extension.linux.appImageToolPath.isPresent &&
+                    !extension.linux.appImageRuntimePath.isPresent
+                ) {
+                    task.dependsOn(managedRuntime.first)
                 }
             }
         }
@@ -442,6 +688,9 @@ abstract class PackageNativeLinuxAppDirTask : DefaultTask() {
     @get:Inject
     protected abstract val fileOperations: FileSystemOperations
 
+    @get:Inject
+    protected abstract val execOperations: ExecOperations
+
     @get:Input
     abstract val appName: Property<String>
 
@@ -538,11 +787,12 @@ abstract class PackageNativeLinuxAppDirTask : DefaultTask() {
             }
         }
 
-        // 5. Optional Linux icon PNG at AppDir root (<appName>.png)
+        // 5. Optional Linux icon PNG at AppDir root (<appName>.png and .DirIcon)
         val iconSrc = iconFile.ioFileOrNull?.takeIf { it.isFile }
         val hasIcon = if (iconSrc != null) {
             val ext = iconSrc.extension.ifEmpty { "png" }
             iconSrc.copyTo(appDir.resolve("$name.$ext"), overwrite = true)
+            iconSrc.copyTo(appDir.resolve(".DirIcon"), overwrite = true)
             true
         } else {
             false
@@ -558,9 +808,27 @@ abstract class PackageNativeLinuxAppDirTask : DefaultTask() {
             urlSchemes = schemes,
             description = appDescription.orNull
         )
-        appDir.resolve("$name.desktop").writeText(desktopContent, Charsets.UTF_8)
+        val desktopFile = appDir.resolve("$name.desktop")
+        desktopFile.writeText(desktopContent, Charsets.UTF_8)
 
-        // 7. Generate executable AppRun script configuring LD_LIBRARY_PATH
+        // Optional desktop-file-validate check when available on PATH
+        AppImageToolset.findDesktopFileValidate()?.let { validator ->
+            val stdout = ByteArrayOutputStream()
+            val stderr = ByteArrayOutputStream()
+            val validationResult = execOperations.exec { spec ->
+                spec.executable = validator.absolutePath
+                spec.args(desktopFile.absolutePath)
+                spec.standardOutput = stdout
+                spec.errorOutput = stderr
+                spec.isIgnoreExitValue = true
+            }
+            if (validationResult.exitValue != 0) {
+                val msg = (stdout.toString(Charsets.UTF_8.name()) + "\n" + stderr.toString(Charsets.UTF_8.name())).trim()
+                logger.warn("desktop-file-validate reported issues for ${desktopFile.name}:\n$msg")
+            }
+        }
+
+        // 7. Generate executable AppRun script configuring APPDIR and LD_LIBRARY_PATH
         val appRunFile = appDir.resolve("AppRun")
         appRunFile.writeText(generateLinuxAppRunScript(name), Charsets.UTF_8)
         appRunFile.setExecutable(true, false)
@@ -634,6 +902,7 @@ internal fun generateLinuxAppRunScript(appName: String): String {
         append("set -eu\n")
         append("SELF=\"\$(readlink -f \"\$0\" 2>/dev/null || printf '%s' \"\$0\")\"\n")
         append("HERE=\"\$(dirname \"\$SELF\")\"\n")
+        append("export APPDIR=\"\$HERE\"\n")
         append("export LD_LIBRARY_PATH=\"\$HERE/usr/lib:\$HERE/usr/bin\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"\n")
         append("exec \"\$HERE/usr/bin/").append(escaped).append("\" \"\$@\"\n")
     }

@@ -106,4 +106,5 @@ abstract class WindowsPlatformSettings : AbstractPlatformSettings() {
     var upgradeUuid: String? = null
     var msiPackageVersion: String? = null
     var exePackageVersion: String? = null
+    var nsisPackageVersion: String? = null
 }
