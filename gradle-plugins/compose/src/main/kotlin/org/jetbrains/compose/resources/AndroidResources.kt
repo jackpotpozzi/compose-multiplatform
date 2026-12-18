@@ -85,7 +85,7 @@ private fun Project.getAndroidComponentComposeResources(
 ): FileCollection = project.files({
     kotlinExtension.targets.withType(KotlinAndroidTarget::class.java).flatMap { androidTarget ->
         androidTarget.compilations.flatMap { compilation ->
-            if (compilation.androidVariant.name == componentName) {
+            if (compilation.androidVariant?.name == componentName) {
                 compilation.allKotlinSourceSets.map { kotlinSourceSet ->
                     getPreparedComposeResourcesDir(kotlinSourceSet)
                 }

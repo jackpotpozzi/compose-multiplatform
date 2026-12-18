@@ -28,7 +28,7 @@ class NativeDesktopPackagingTestKitTest {
     lateinit var projectDir: File
 
     private val kotlinVersion: String
-        get() = System.getProperty("compose.tests.kotlin.version", "2.4.20")
+        get() = System.getProperty("compose.tests.kotlin.version", "2.5.0")
 
     private val composePluginVersion: String
         get() = System.getProperty(

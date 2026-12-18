@@ -15,7 +15,7 @@ dependencies {
 
 configureAllTests()
 
-val serializeClasspath by tasks.registering(SerializeClasspathTask::class) {
+val serializeClasspath = tasks.register<SerializeClasspathTask>("serializeClasspath") {
     val runtimeClasspath = configurations.runtimeClasspath
     val jar = tasks.jar
     dependsOn(runtimeClasspath, jar)

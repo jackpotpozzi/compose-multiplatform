@@ -53,7 +53,7 @@ internal data class JvmApplicationContext(
     val packageNameProvider: Provider<String>
         get() = project.provider { appInternal.nativeDistributions.packageName ?: project.name }
 
-    inline fun <reified T> provider(noinline fn: () -> T): Provider<T> =
+    inline fun <reified T : Any> provider(noinline fn: () -> T): Provider<T> =
         project.provider(fn)
 
     @Suppress("UNCHECKED_CAST")

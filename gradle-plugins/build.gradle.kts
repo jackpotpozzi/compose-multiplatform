@@ -38,8 +38,8 @@ subprojects {
                 // must be set to a language version of the kotlin compiler & runtime,
                 // which is bundled to the oldest supported Gradle
                 // https://docs.gradle.org/current/userguide/compatibility.html#kotlin
-                languageVersion.set(KotlinVersion.KOTLIN_2_0)
-                apiVersion.set(KotlinVersion.KOTLIN_2_0)
+                languageVersion.set(KotlinVersion.KOTLIN_2_2)
+                apiVersion.set(KotlinVersion.KOTLIN_2_2)
                 jvmTarget.set(JvmTarget.JVM_11)
             }
         }
@@ -59,7 +59,7 @@ subprojects {
 
                 maven {
                     name = "LocalDir"
-                    url = rootProject.buildDir.resolve("repo").toURI()
+                    url = rootProject.layout.buildDirectory.dir("repo").get().asFile.toURI()
                 }
 
                 val localM2Dir = System.getenv("COMPOSE_NATIVE_LOCAL_REPO")

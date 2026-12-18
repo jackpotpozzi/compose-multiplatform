@@ -26,11 +26,11 @@ class NativeDesktopSupportTest {
 
     @Test
     fun testBuildConfigNativeVersions() {
-        assertEquals("1.13.0-native1", ComposeBuildConfig.composeVersion)
-        assertEquals("0.156.1-native1", ComposeBuildConfig.skikoVersion)
-        assertEquals("1.13.0-native1", ComposeBuildConfig.composeGradlePluginVersion)
-        assertTrue(Version.fromString("1.13.0-native1") > Version.fromString("1.12.10"))
-        assertTrue(Version.fromString("0.156.1-native1") > Version.fromString("0.156.0"))
+        assertEquals("1.13.0-native2", ComposeBuildConfig.composeVersion)
+        assertEquals("0.156.2-native1", ComposeBuildConfig.skikoVersion)
+        assertEquals("1.13.0-native2", ComposeBuildConfig.composeGradlePluginVersion)
+        assertTrue(Version.fromString("1.13.0-native2") > Version.fromString("1.12.10"))
+        assertTrue(Version.fromString("0.156.2-native1") > Version.fromString("0.156.0"))
     }
 
     @Test
@@ -39,7 +39,7 @@ class NativeDesktopSupportTest {
             isComposeResourcesDependency(
                 COMPOSE_RESOURCES_GROUP,
                 COMPOSE_RESOURCES_ARTIFACT,
-                "1.13.0-native1"
+                "1.13.0-native2"
             )
         )
         assertTrue(
@@ -67,21 +67,21 @@ class NativeDesktopSupportTest {
             isComposeResourcesDependency(
                 "org.example",
                 COMPOSE_RESOURCES_ARTIFACT,
-                "1.13.0-native1"
+                "1.13.0-native2"
             )
         )
         assertFalse(
             isComposeResourcesDependency(
                 COMPOSE_RESOURCES_GROUP,
                 "other-component",
-                "1.13.0-native1"
+                "1.13.0-native2"
             )
         )
     }
 
     @Test
     fun testStageSkikoWindowsRuntimeFromJarAndNestedEntries() {
-        val jarFile = tempDir.resolve("skiko-mingwx64-runtime-windows-x64-0.156.1-native1.jar")
+        val jarFile = tempDir.resolve("skiko-mingwx64-runtime-windows-x64-0.156.2-native1.jar")
         ZipOutputStream(jarFile.outputStream()).use { zos ->
             zos.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
             zos.write("Manifest-Version: 1.0\n".toByteArray())

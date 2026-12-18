@@ -42,7 +42,7 @@ sourceSets.main.configure {
     java.srcDir(buildConfig.flatMap { it.generatedOutputDir })
 }
 
-val embeddedDependencies by configurations.creating {
+val embeddedDependencies = configurations.create("embeddedDependencies") {
     isTransitive = false
 }
 
@@ -134,7 +134,7 @@ tasks.test {
     }
 }
 
-if (properties.getOrDefault("dev.junit.parallel", "false") == "true") {
+if (providers.gradleProperty("dev.junit.parallel").getOrElse("false") == "true") {
     logger.lifecycle("Test task will run in parallel")
     tasks.withType(Test::class.java) {
         //https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution-config-properties
@@ -213,5 +213,5 @@ configureAllTests {
     systemProperty("compose.tests.compose.version", BuildProperties.composeVersion(project))
     val summaryDir = project.layout.buildDirectory.get().asFile.resolve("test-summary")
     systemProperty("compose.tests.summary.file", summaryDir.resolve("$name.md").absolutePath)
-    systemProperties(project.properties.filter { it.key.startsWith("compose.") })
+    systemProperties(providers.gradlePropertiesPrefixedBy("compose.").get())
 }
