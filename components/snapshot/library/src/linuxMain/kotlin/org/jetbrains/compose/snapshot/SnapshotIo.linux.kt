@@ -1,0 +1,233 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(ExperimentalForeignApi::class)
+
+package org.jetbrains.compose.snapshot
+
+import kotlin.time.TimeSource
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
+import platform.posix.EEXIST
+import platform.posix.EINTR
+import platform.posix.FILE
+import platform.posix.F_OK
+import platform.posix.S_IFDIR
+import platform.posix.S_IFMT
+import platform.posix.access
+import platform.posix.clearerr
+import platform.posix.errno
+import platform.posix.fclose
+import platform.posix.ferror
+import platform.posix.fflush
+import platform.posix.fopen
+import platform.posix.fread
+import platform.posix.fwrite
+import platform.posix.getenv
+import platform.posix.memcpy
+import platform.posix.mkdir
+import platform.posix.stat
+import platform.posix.stderr
+import platform.posix.stdin
+import platform.posix.stdout
+
+actual object SnapshotIo {
+    private val timeOrigin = TimeSource.Monotonic.markNow()
+
+    actual fun readTextFile(path: String): String {
+        return readBytesFile(path).decodeToString()
+    }
+
+    actual fun readBytesFile(path: String): ByteArray {
+        val file = fopen(path, "rb")
+            ?: throw IllegalStateException("Failed to open file for reading: $path")
+        return try {
+            readAllFromFile(file)
+        } finally {
+            fclose(file)
+        }
+    }
+
+    actual fun readStdinText(): String {
+        val stream = stdin ?: return ""
+        return readAllFromFile(stream).decodeToString()
+    }
+
+    actual fun writeTextFile(path: String, content: String) {
+        writeBytesFile(path, content.encodeToByteArray())
+    }
+
+    actual fun writeBytesFile(path: String, bytes: ByteArray) {
+        ensureParentDirs(path)
+        val file = fopen(path, "wb")
+            ?: throw IllegalStateException("Failed to open file for writing: $path")
+        var writeError: Throwable? = null
+        try {
+            if (bytes.isNotEmpty()) {
+                val written = bytes.usePinned { pinned ->
+                    fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), file)
+                }
+                check(written == bytes.size.toULong()) {
+                    "Short write to '$path': wrote $written of ${bytes.size} bytes"
+                }
+            }
+            check(fflush(file) == 0) {
+                "Failed to flush '$path' (errno $errno)"
+            }
+        } catch (t: Throwable) {
+            writeError = t
+            throw t
+        } finally {
+            val closeRc = fclose(file)
+            if (writeError == null && closeRc != 0) {
+                throw IllegalStateException("Failed to close '$path' (fclose returned $closeRc, errno $errno)")
+            }
+        }
+    }
+
+    actual fun fileExists(path: String): Boolean {
+        if (path.isBlank()) return false
+        return access(path, F_OK) == 0
+    }
+
+    actual fun ensureParentDirs(path: String) {
+        val lastSlash = path.lastIndexOf('/')
+        if (lastSlash <= 0) return
+        mkdirs(path.substring(0, lastSlash))
+    }
+
+    actual fun mkdirs(path: String) {
+        if (path.isEmpty()) return
+        val cleaned = path.trimEnd('/')
+        if (cleaned.isEmpty()) return
+        if (isDirectory(cleaned)) return
+
+        val current = StringBuilder()
+        var startIndex = 0
+        if (cleaned.startsWith('/')) {
+            current.append('/')
+            startIndex = 1
+        }
+        val segments = cleaned.substring(startIndex).split('/').filter { it.isNotEmpty() }
+        for (segment in segments) {
+            if (current.isNotEmpty() && current[current.length - 1] != '/') {
+                current.append('/')
+            }
+            current.append(segment)
+            val candidate = current.toString()
+            if (isDirectory(candidate)) continue
+            if (mkdir(candidate, 0x1ED.convert()) != 0) {
+                val err = errno
+                if (err != EEXIST || !isDirectory(candidate)) {
+                    throw IllegalStateException("Failed to create directory '$candidate' (errno $err)")
+                }
+            }
+        }
+    }
+
+    actual fun getEnv(name: String): String? = getenv(name)?.toKString()
+
+    actual fun monotonicTimeNanos(): Long {
+        return timeOrigin.elapsedNow().inWholeNanoseconds
+    }
+
+    actual fun printStdout(text: String) {
+        val stream = stdout ?: return
+        val bytes = text.encodeToByteArray()
+        if (bytes.isNotEmpty()) {
+            bytes.usePinned { pinned ->
+                fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), stream)
+            }
+        }
+        fflush(stream)
+    }
+
+    actual fun printStderr(text: String) {
+        val stream = stderr ?: return
+        val bytes = text.encodeToByteArray()
+        if (bytes.isNotEmpty()) {
+            bytes.usePinned { pinned ->
+                fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), stream)
+            }
+        }
+        fflush(stream)
+    }
+
+    actual fun encodePng(image: RgbaImage): ByteArray {
+        return encodeRgbaToPngSkiko(image)
+    }
+
+    actual fun decodePng(bytes: ByteArray): RgbaImage {
+        return decodePngToRgbaSkiko(bytes)
+    }
+
+    private fun isDirectory(path: String): Boolean = memScoped {
+        val st = alloc<stat>()
+        if (stat(path, st.ptr) != 0) return false
+        (st.st_mode.toInt() and S_IFMT.toInt()) == S_IFDIR.toInt()
+    }
+
+    private fun readAllFromFile(file: CPointer<FILE>): ByteArray {
+        val chunks = ArrayList<ByteArray>()
+        var total = 0L
+        memScoped {
+            val bufferSize = 16 * 1024
+            val buf = allocArray<ByteVar>(bufferSize)
+            while (true) {
+                val readCount = fread(buf, 1uL, bufferSize.toULong(), file)
+                if (readCount > 0uL) {
+                    val count = readCount.toInt()
+                    total += count.toLong()
+                    check(total <= Int.MAX_VALUE.toLong()) {
+                        "File exceeds maximum supported size (${Int.MAX_VALUE} bytes)"
+                    }
+                    val chunk = ByteArray(count)
+                    chunk.usePinned { pinned ->
+                        memcpy(pinned.addressOf(0), buf, readCount)
+                    }
+                    chunks.add(chunk)
+                }
+                if (readCount < bufferSize.toULong()) {
+                    if (ferror(file) != 0) {
+                        if (errno == EINTR) {
+                            clearerr(file)
+                            continue
+                        }
+                        throw IllegalStateException("I/O error while reading file (errno $errno)")
+                    }
+                    break
+                }
+            }
+        }
+        if (total == 0L) return ByteArray(0)
+        val result = ByteArray(total.toInt())
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(result, offset)
+            offset += chunk.size
+        }
+        return result
+    }
+}

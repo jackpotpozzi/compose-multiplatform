@@ -25,6 +25,8 @@ import org.jetbrains.compose.internal.mppExt
 import org.jetbrains.compose.internal.utils.currentTarget
 import org.jetbrains.compose.resources.ResourcesExtension
 import org.jetbrains.compose.resources.configureComposeResources
+import org.jetbrains.compose.snapshot.SnapshotExtension
+import org.jetbrains.compose.snapshot.configureComposeSnapshots
 import org.jetbrains.compose.web.WebExtension
 import org.jetbrains.compose.web.internal.configureWeb
 import org.jetbrains.kotlin.gradle.plugin.KotlinDependencyHandler
@@ -41,6 +43,7 @@ abstract class ComposePlugin : Plugin<Project> {
             "nativeDesktop", NativeDesktopExtension::class.java, project
         )
         val resourcesExtension = composeExtension.extensions.create("resources", ResourcesExtension::class.java)
+        val snapshotsExtension = composeExtension.extensions.create("snapshots", SnapshotExtension::class.java)
         val dependencyCompatibilityExtension = composeExtension.extensions.create(
             "dependencyCompatibility", DependencyCompatibilityExtension::class.java
         )
@@ -58,6 +61,7 @@ abstract class ComposePlugin : Plugin<Project> {
 
         project.configureComposeResources(resourcesExtension)
         project.configureNativeDesktopPackaging(nativeDesktopExtension)
+        project.configureComposeSnapshots(snapshotsExtension)
 
         project.configureWeb()
 
@@ -162,6 +166,7 @@ abstract class ComposePlugin : Plugin<Project> {
         val resources = composeDependency("org.jetbrains.compose.components:components-resources")
         @Deprecated("Specify dependency directly", replaceWith = ReplaceWith("\"org.jetbrains.compose.ui:ui-tooling-preview:${ComposeBuildConfig.composeVersion}\""))
         val uiToolingPreview = composeDependency("org.jetbrains.compose.components:components-ui-tooling-preview")
+        val snapshot get() = composeDependency("org.jetbrains.compose.components:components-snapshot")
     }
 
     @Deprecated("Specify dependency directly")
