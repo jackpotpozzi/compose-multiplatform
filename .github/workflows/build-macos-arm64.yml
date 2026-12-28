@@ -2,6 +2,11 @@ name: Build macOS arm64 (.m2)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - native-desktop
+    paths:
+      - '.github/workflows/build-macos-arm64.yml'
 
 jobs:
   build-macos-arm64:
