@@ -9,9 +9,16 @@ on:
       - '.github/workflows/build-macos-arm64.yml'
 
 jobs:
+  probe-ubuntu:
+    name: Verify GitHub Actions hosted runner availability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "ubuntu-latest runner acquired OK"
+
   build-macos-arm64:
     name: Build macosArm64 artifacts across all 6 forks
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 90
     env:
       COMPOSE_NATIVE_LOCAL_REPO: ${{ github.workspace }}/macos-m2
