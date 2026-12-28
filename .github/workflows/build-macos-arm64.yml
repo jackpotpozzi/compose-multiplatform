@@ -9,13 +9,6 @@ on:
       - '.github/workflows/build-macos-arm64.yml'
 
 jobs:
-  probe-ubuntu:
-    name: Verify GitHub Actions hosted runner availability
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: echo "ubuntu-latest runner acquired OK"
-
   build-macos-arm64:
     name: Build macosArm64 artifacts across all 6 forks
     runs-on: macos-latest
@@ -107,8 +100,10 @@ jobs:
         run: |
           set -euo pipefail
           cd repos/skiko
-          ./gradlew -p skiko --no-daemon --stacktrace \
+          ./gradlew -p skiko --no-daemon --no-configuration-cache --stacktrace \
             -Pdeploy.version=0.156.2-native1 \
+            -Pdeploy.release=true \
+            -Pskiko.awt.enabled=false \
             -Pskiko.native.mac.enabled=true \
             -Pskiko.arch=arm64 \
             -Pskiko.localRepo="$COMPOSE_NATIVE_LOCAL_REPO" \
@@ -128,7 +123,7 @@ jobs:
             -Pjetbrains.publication.version.COMPOSE=1.13.0-native2 \
             -Pjetbrains.publication.version.COMPOSE_MATERIAL3=1.13.0-native2 \
             -Pkotlin.native.ignoreDisabledTargets=true \
-            --no-daemon --stacktrace \
+            --no-daemon --no-configuration-cache --stacktrace \
             2>&1 | tee "$GITHUB_WORKSPACE/logs/compose-multiplatform-core.log"
 
       - name: 3. Build & publish compose-multiplatform gradle-plugins & components (macosArm64)
@@ -137,13 +132,17 @@ jobs:
         run: |
           set -euo pipefail
           cd repos/compose-multiplatform/gradle-plugins
-          ./gradlew publishToLocalM2 --no-daemon --stacktrace \
+          ./gradlew publishToLocalM2 --no-daemon --no-configuration-cache --stacktrace \
             2>&1 | tee "$GITHUB_WORKSPACE/logs/cmp-gradle-plugins.log"
           cd ../components
-          ./gradlew publishToLocalM2 \
+          ./gradlew --no-daemon --no-configuration-cache --stacktrace \
             -Pcompose.resources.targets=macosArm64 \
+            -Pcompose.snapshot.targets=macosArm64 \
             -Pkotlin.native.ignoreDisabledTargets=true \
-            --no-daemon --stacktrace \
+            :resources:library:publishMacosArm64PublicationToLocalM2Repository \
+            :resources:library:publishKotlinMultiplatformPublicationToLocalM2Repository \
+            :snapshot:library:publishMacosArm64PublicationToLocalM2Repository \
+            :snapshot:library:publishKotlinMultiplatformPublicationToLocalM2Repository \
             2>&1 | tee "$GITHUB_WORKSPACE/logs/cmp-components.log"
 
       - name: 4. Build & publish coil (macosArm64)
