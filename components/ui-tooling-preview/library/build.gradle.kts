@@ -1,61 +1,101 @@
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import org.gradle.api.plugins.ExtensionAware
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
     kotlin("multiplatform")
     id("maven-publish")
-    id("com.android.kotlin.multiplatform.library")
+}
+
+val enabledTargets: Set<String>? = providers.gradleProperty("compose.preview.targets").orNull
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.toSet()
+    ?.takeIf { it.isNotEmpty() }
+
+fun isTargetEnabled(name: String): Boolean = enabledTargets == null || name in enabledTargets
+
+val enableDesktop = isTargetEnabled("desktop")
+val enableAndroid = isTargetEnabled("android")
+val enableIosArm64 = isTargetEnabled("iosArm64")
+val enableIosSimulatorArm64 = isTargetEnabled("iosSimulatorArm64")
+val enableJs = isTargetEnabled("js")
+val enableWasmJs = isTargetEnabled("wasmJs")
+val enableMacosArm64 = isTargetEnabled("macosArm64")
+
+if (enableAndroid) {
+    apply(plugin = "com.android.kotlin.multiplatform.library")
 }
 
 kotlin {
-    jvm("desktop")
-    android {
-        compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+    if (enableDesktop) {
+        jvm("desktop")
+    }
+    if (enableAndroid) {
+        (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+            compilerOptions {
+                jvmTarget.set(JvmTarget.JVM_11)
+            }
+            namespace = "org.jetbrains.compose.ui.tooling.preview"
+            compileSdk = 37
+            minSdk = 23
         }
     }
-    iosArm64()
-    iosSimulatorArm64()
-    js {
-        browser {
+    if (enableIosArm64) {
+        iosArm64()
+    }
+    if (enableIosSimulatorArm64) {
+        iosSimulatorArm64()
+    }
+    if (enableJs) {
+        js {
+            browser {
+            }
         }
     }
-    @OptIn(ExperimentalWasmDsl::class)
-    wasmJs {
-        browser {
+    if (enableWasmJs) {
+        @OptIn(ExperimentalWasmDsl::class)
+        wasmJs {
+            browser {
+            }
         }
     }
-    macosArm64()
+    if (enableMacosArm64) {
+        macosArm64()
+    }
 
     applyDefaultHierarchyTemplate()
 
     sourceSets {
         val commonMain by getting
 
-        androidMain.dependencies {
-            api(libs.androidx.ui.tooling.preview)
+        if (enableAndroid) {
+            getByName("androidMain").dependencies {
+                api(libs.androidx.ui.tooling.preview)
+            }
         }
 
         val nonAndroidMain by creating {
             dependsOn(commonMain)
         }
 
-        val appleMain by getting
-        appleMain.dependsOn(nonAndroidMain)
+        if (enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64) {
+            getByName("appleMain").dependsOn(nonAndroidMain)
+        }
 
-        val desktopMain by getting
-        desktopMain.dependsOn(nonAndroidMain)
+        if (enableDesktop) {
+            getByName("desktopMain").dependsOn(nonAndroidMain)
+        }
 
-        val jsMain by getting
-        jsMain.dependsOn(nonAndroidMain)
+        if (enableJs) {
+            getByName("jsMain").dependsOn(nonAndroidMain)
+        }
 
-        val wasmJsMain by getting
-        wasmJsMain.dependsOn(nonAndroidMain)
-    }
-    android {
-        namespace = "org.jetbrains.compose.ui.tooling.preview"
-        compileSdk = 37
-        minSdk = 23
+        if (enableWasmJs) {
+            getByName("wasmJsMain").dependsOn(nonAndroidMain)
+        }
     }
 }
 
