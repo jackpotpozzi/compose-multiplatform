@@ -205,9 +205,9 @@ kotlin {
                 dependsOn(commonMain)
                 dependencies {
                     implementation("org.jetbrains.skiko:skiko:$skikoNativeVersion")
-                    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.9.6")
-                    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel:2.9.6")
-                    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-savedstate:2.9.6")
+                    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+                    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.0")
+                    implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.11.0")
                     implementation("androidx.navigationevent:navigationevent:1.0.1")
                 }
             }
