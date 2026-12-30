@@ -33,6 +33,7 @@ val enableWasmJs = isTargetEnabled("wasmJs")
 val enableMacosArm64 = isTargetEnabled("macosArm64")
 val enableMingwX64 = isTargetEnabled("mingwX64")
 val enableLinuxX64 = isTargetEnabled("linuxX64")
+val enableLinuxArm64 = isTargetEnabled("linuxArm64")
 
 if (enableAndroid) {
     apply(plugin = "com.android.kotlin.multiplatform.library")
@@ -107,6 +108,9 @@ kotlin {
     }
     if (enableLinuxX64) {
         linuxX64()
+    }
+    if (enableLinuxArm64) {
+        linuxArm64()
     }
 
     applyDefaultHierarchyTemplate()
@@ -195,7 +199,7 @@ kotlin {
                 }
             }
         }
-        if (enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64 || enableMingwX64 || enableLinuxX64) {
+        if (enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64 || enableMingwX64 || enableLinuxX64 || enableLinuxArm64) {
             val nativeMain by getting {
                 dependsOn(skikoMain)
                 dependsOn(blockingMain)
@@ -204,7 +208,7 @@ kotlin {
                 dependsOn(skikoTest)
                 dependsOn(blockingTest)
             }
-            if (enableMingwX64 || enableLinuxX64) {
+            if (enableMingwX64 || enableLinuxX64 || enableLinuxArm64) {
                 val nativeDesktopMain by creating {
                     dependsOn(nativeMain)
                 }
@@ -219,7 +223,7 @@ kotlin {
                         dependsOn(nativeDesktopTest)
                     }
                 }
-                if (enableLinuxX64) {
+                if (enableLinuxX64 || enableLinuxArm64) {
                     val linuxMain by getting {
                         dependsOn(nativeDesktopMain)
                     }

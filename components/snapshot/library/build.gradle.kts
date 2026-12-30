@@ -31,7 +31,8 @@ val enableWasmJs = isTargetEnabled("wasmJs")
 val enableMacosArm64 = isTargetEnabled("macosArm64")
 val enableMingwX64 = isTargetEnabled("mingwX64")
 val enableLinuxX64 = isTargetEnabled("linuxX64")
-val enableNative = enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64 || enableMingwX64 || enableLinuxX64
+val enableLinuxArm64 = isTargetEnabled("linuxArm64")
+val enableNative = enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64 || enableMingwX64 || enableLinuxX64 || enableLinuxArm64
 val enableWeb = enableJs || enableWasmJs
 val enableSkiko = enableDesktop || enableNative || enableWeb
 
@@ -147,6 +148,9 @@ kotlin {
     if (enableLinuxX64) {
         linuxX64()
     }
+    if (enableLinuxArm64) {
+        linuxArm64()
+    }
 
     applyDefaultHierarchyTemplate()
     sourceSets {
@@ -234,7 +238,7 @@ kotlin {
                 val nativeTest = getByName("nativeTest") {
                     dependsOn(skikoTest)
                 }
-                if (enableMingwX64 || enableLinuxX64) {
+                if (enableMingwX64 || enableLinuxX64 || enableLinuxArm64) {
                     val nativeDesktopMain = create("nativeDesktopMain") {
                         dependsOn(nativeMain)
                     }
@@ -249,7 +253,7 @@ kotlin {
                             dependsOn(nativeDesktopTest)
                         }
                     }
-                    if (enableLinuxX64) {
+                    if (enableLinuxX64 || enableLinuxArm64) {
                         getByName("linuxMain") {
                             dependsOn(nativeDesktopMain)
                         }

@@ -24,6 +24,9 @@ val enableIosSimulatorArm64 = isTargetEnabled("iosSimulatorArm64")
 val enableJs = isTargetEnabled("js")
 val enableWasmJs = isTargetEnabled("wasmJs")
 val enableMacosArm64 = isTargetEnabled("macosArm64")
+val enableMingwX64 = isTargetEnabled("mingwX64")
+val enableLinuxX64 = isTargetEnabled("linuxX64")
+val enableLinuxArm64 = isTargetEnabled("linuxArm64")
 
 if (enableAndroid) {
     apply(plugin = "com.android.kotlin.multiplatform.library")
@@ -65,6 +68,15 @@ kotlin {
     if (enableMacosArm64) {
         macosArm64()
     }
+    if (enableMingwX64) {
+        mingwX64()
+    }
+    if (enableLinuxX64) {
+        linuxX64()
+    }
+    if (enableLinuxArm64) {
+        linuxArm64()
+    }
 
     applyDefaultHierarchyTemplate()
 
@@ -83,6 +95,14 @@ kotlin {
 
         if (enableIosArm64 || enableIosSimulatorArm64 || enableMacosArm64) {
             getByName("appleMain").dependsOn(nonAndroidMain)
+        }
+
+        if (enableMingwX64) {
+            getByName("mingwMain").dependsOn(nonAndroidMain)
+        }
+
+        if (enableLinuxX64 || enableLinuxArm64) {
+            getByName("linuxMain").dependsOn(nonAndroidMain)
         }
 
         if (enableDesktop) {
